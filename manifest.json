@@ -1,0 +1,17 @@
+{
+  "id": "mini-notes-app",
+  "name": "Mini Notes App",
+  "version": "1.0.0",
+  "description": "A minimal Anna-style notes app with local summarization tool",
+  "bundle": "./bundle/index.html",
+  "executas": [
+    {
+      "id": "summarize-notes",
+      "type": "tool",
+      "name": "Summarize Notes",
+      "description": "Summarize all current notes using rule-based logic",
+      "command": "node",
+      "args": ["./executas/summarize-tool/tool.js"]
+    }
+  ]
+}

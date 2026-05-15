@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mini Notes App</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 40px auto; padding: 0 20px; background: #f5f5f5; }
+    h1 { text-align: center; color: #333; margin-bottom: 24px; }
+    .input-section { background: white; border-radius: 8px; padding: 16px; margin-bottom: 16px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+    textarea { width: 100%; height: 80px; padding: 12px; border: 1px solid #ddd; border-radius: 6px; resize: none; font-size: 14px; }
+    textarea:focus { outline: none; border-color: #0066ff; }
+    .btn-row { display: flex; gap: 8px; margin-top: 12px; }
+    button { padding: 10px 20px; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: 500; }
+    .btn-primary { background: #0066ff; color: white; }
+    .btn-primary:hover { background: #0052cc; }
+    .btn-primary:disabled { background: #ccc; cursor: not-allowed; }
+    .btn-secondary { background: #6c757d; color: white; }
+    .btn-secondary:hover { background: #545b62; }
+    .btn-danger { background: #dc3545; color: white; padding: 6px 12px; font-size: 12px; }
+    .btn-danger:hover { background: #c82333; }
+    .notes-section { background: white; border-radius: 8px; padding: 16px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+    .notes-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .notes-header h2 { font-size: 16px; color: #333; }
+    .note-item { display: flex; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid #eee; }
+    .note-item:last-child { border-bottom: none; }
+    .note-index { font-weight: bold; color: #0066ff; margin-right: 12px; min-width: 30px; }
+    .note-content { flex: 1; }
+    .note-text { font-size: 14px; color: #333; margin-bottom: 4px; }
+    .note-time { font-size: 12px; color: #999; }
+    .note-actions { margin-left: 12px; }
+    .empty-state { text-align: center; color: #999; padding: 24px 0; }
+    .summary-section { background: white; border-radius: 8px; padding: 16px; margin-top: 16px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+    .summary-section h3 { font-size: 14px; color: #333; margin-bottom: 8px; }
+    .summary-result { padding: 12px; background: #f8f9fa; border-radius: 6px; font-size: 14px; color: #333; min-height: 44px; }
+    .error { color: #dc3545; background: #f8d7da; }
+    .runtime-info { font-size: 12px; color: #666; text-align: center; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <h1>Mini Notes App</h1>
+
+  <div class="input-section">
+    <textarea id="noteInput" placeholder="输入笔记内容..."></textarea>
+    <div class="btn-row">
+      <button class="btn-primary" id="addBtn">保存</button>
+      <button class="btn-secondary" id="summarizeBtn">Summarize</button>
+    </div>
+  </div>
+
+  <div class="notes-section">
+    <div class="notes-header">
+      <h2>笔记列表</h2>
+    </div>
+    <div id="notesList">
+      <div class="empty-state">暂无笔记，请先添加内容</div>
+    </div>
+  </div>
+
+  <div class="summary-section" id="summarySection" style="display: none;">
+    <h3>Summary 结果</h3>
+    <div class="summary-result" id="summaryResult"></div>
+  </div>
+
+  <div class="runtime-info" id="runtimeInfo">Runtime: 初始化中...</div>
+
+  <script>
+    const STORAGE_KEY = 'mini-notes-app-notes';
+    let notes = [];
+    let annaRuntime = null;
+
+    // Mock AnnaAppRuntime for when anna-app CLI is not available
+    class MockAnnaRuntime {
+      async connect() {
+        return {
+          tools: {
+            async invoke(toolId, params) {
+              return new Promise((resolve, reject) => {
+                const { spawn } = require('child_process');
+                const toolPath = './executas/summarize-tool/tool.js';
+                const proc = spawn('node', [toolPath], { stdio: ['pipe', 'pipe', 'pipe'] });
+
+                let output = '';
+                proc.stdout.on('data', (data) => { output += data.toString(); });
+                proc.on('close', () => {
+                  try {
+                    const response = JSON.parse(output);
+                    if (response.error) reject(new Error(response.error.message));
+                    else resolve(response.result);
+                  } catch (e) {
+                    reject(new Error('Tool execution failed'));
+                  }
+                });
+                proc.on('error', reject);
+
+                const request = {
+                  jsonrpc: '2.0',
+                  id: Date.now(),
+                  method: 'invoke',
+                  params
+                };
+                proc.stdin.write(JSON.stringify(request) + '\n');
+                proc.stdin.end();
+              });
+            }
+          }
+        };
+      }
+    }
+
+    // Initialize runtime
+    async function initRuntime() {
+      const infoEl = document.getElementById('runtimeInfo');
+      try {
+        // Try real AnnaAppRuntime first
+        if (typeof AnnaAppRuntime !== 'undefined') {
+          annaRuntime = await AnnaAppRuntime.connect();
+          infoEl.textContent = 'Runtime: AnnaAppRuntime (官方)';
+        } else {
+          // Fall back to mock
+          annaRuntime = await new MockAnnaRuntime().connect();
+          infoEl.textContent = 'Runtime: MockAnnaRuntime (本地模拟)';
+        }
+      } catch (e) {
+        annaRuntime = await new MockAnnaRuntime().connect();
+        infoEl.textContent = 'Runtime: MockAnnaRuntime (本地模拟)';
+      }
+    }
+
+    // Load notes from localStorage
+    function loadNotes() {
+      try {
+        const stored = localStorage.getItem(STORAGE_KEY);
+        notes = stored ? JSON.parse(stored) : [];
+      } catch (e) {
+        notes = [];
+      }
+    }
+
+    // Save notes to localStorage
+    function saveNotes() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+    }
+
+    // Render notes list
+    function renderNotes() {
+      const listEl = document.getElementById('notesList');
+      if (notes.length === 0) {
+        listEl.innerHTML = '<div class="empty-state">暂无笔记，请先添加内容</div>';
+        return;
+      }
+      listEl.innerHTML = notes.map((note, i) => `
+        <div class="note-item">
+          <span class="note-index">#${i + 1}</span>
+          <div class="note-content">
+            <div class="note-text">${escapeHtml(note.content)}</div>
+            <div class="note-time">${note.timestamp}</div>
+          </div>
+          <div class="note-actions">
+            <button class="btn-danger" onclick="deleteNote(${i})">删除</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    // Add new note
+    function addNote() {
+      const input = document.getElementById('noteInput');
+      const content = input.value.trim();
+      if (!content) return;
+
+      notes.push({
+        content,
+        timestamp: new Date().toLocaleString('zh-CN')
+      });
+      saveNotes();
+      input.value = '';
+      renderNotes();
+    }
+
+    // Delete note
+    function deleteNote(index) {
+      notes.splice(index, 1);
+      saveNotes();
+      renderNotes();
+    }
+
+    // Escape HTML to prevent XSS
+    function escapeHtml(text) {
+      const div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+
+    // Summarize notes
+    async function summarizeNotes() {
+      const resultEl = document.getElementById('summaryResult');
+      const sectionEl = document.getElementById('summarySection');
+      sectionEl.style.display = 'block';
+      resultEl.textContent = '正在调用 Summarize...';
+
+      try {
+        const result = await annaRuntime.tools.invoke('summarize-notes', {
+          notes: notes.map(n => n.content)
+        });
+        resultEl.textContent = result.summary;
+        resultEl.className = 'summary-result';
+      } catch (e) {
+        resultEl.textContent = 'Error: ' + e.message;
+        resultEl.className = 'summary-result error';
+      }
+    }
+
+    // Event listeners
+    document.getElementById('addBtn').addEventListener('click', addNote);
+    document.getElementById('noteInput').addEventListener('keydown', (e) => {
+      if (e.ctrlKey && e.key === 'Enter') addNote();
+    });
+    document.getElementById('summarizeBtn').addEventListener('click', summarizeNotes);
+
+    // Initialize
+    loadNotes();
+    renderNotes();
+    initRuntime();
+  </script>
+</body>
+</html>

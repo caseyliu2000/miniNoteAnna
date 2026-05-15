@@ -1,0 +1,9 @@
+{
+  "name": "summarize-tool",
+  "version": "1.0.0",
+  "description": "Executa tool for rule-based note summarization",
+  "main": "tool.js",
+  "engines": {
+    "node": ">=18"
+  }
+}
